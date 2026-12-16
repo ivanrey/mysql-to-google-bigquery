@@ -73,6 +73,8 @@ class SyncService
      * @param  bool            $noData                Only handle the schema, copy no rows
      * @param  bool            $unbuffered            Full dump streaming the MySQL table
      * @param  string|null     $partitionType         --partition-type, overriding PARTITION_TYPE
+     * @param  bool            $uniqueOrderColumn     The order column never repeats: resume after its
+     *                                                last value instead of deleting and recopying it
      */
     public function execute(
         string $databaseName,
@@ -85,8 +87,15 @@ class SyncService
         OutputInterface $output,
         bool $noData = false,
         bool $unbuffered = false,
-        ?string $partitionType = null
+        ?string $partitionType = null,
+        bool $uniqueOrderColumn = false
     ) {
+        if ($uniqueOrderColumn && !$orderColumn) {
+            throw new \InvalidArgumentException(
+                '--unique-order-column requires --order-column: it describes the column the sync resumes by.'
+            );
+        }
+
         if ($unbuffered && !$deleteTable) {
             // The unbuffered mode re-dumps the whole table; without an explicit
             // opt-in a cron re-run would silently duplicate every row
@@ -105,6 +114,10 @@ class SyncService
         // can't be synced incrementally must not lose its BigQuery data first
         if (!$unbuffered && $orderColumn) {
             $this->assertCreatedAtIsUsable($databaseName, $tableName, $ignoreColumns);
+
+            if ($uniqueOrderColumn) {
+                $this->assertOrderColumnIsUnique($databaseName, $tableName, $orderColumn);
+            }
         }
 
         if ($deleteTable) {
@@ -170,7 +183,12 @@ class SyncService
             /**
              * Nothing to delete on a empty table
              */
-            if ($bigQueryMaxColumnValue) {
+            if ($bigQueryMaxColumnValue && $uniqueOrderColumn) {
+                // That value belongs to a single row, which is already there:
+                // no siblings can be missing, so the DELETE (billed for the
+                // whole partition) and the second MAX() are not needed
+                $output->writeln('<fg=green>Syncing from "' . $bigQueryMaxColumnValue . '"</>');
+            } elseif ($bigQueryMaxColumnValue) {
                 /**
                  * Delete latest values, there are no primary keys in bigQuery so we miss some values
                  */
@@ -294,6 +312,25 @@ class SyncService
                 'Table \'' . $tableName . '\' has no \'created_at\' column, required by the ' .
                 'incremental sync time filter (--order-column). Add the column or use ' .
                 '--un-buffer with --delete-table for a full dump.'
+            );
+        }
+    }
+
+    /**
+     * Guard for --unique-order-column: resuming after a value that repeats
+     * would silently skip its rows that were not copied yet.
+     *
+     * @param  string $databaseName          Database name
+     * @param  string $tableName             Table name
+     * @param  string $orderColumn           Column to order by
+     */
+    protected function assertOrderColumnIsUnique(string $databaseName, string $tableName, string $orderColumn)
+    {
+        if (!$this->mysql->isUniqueColumn($databaseName, $tableName, $orderColumn)) {
+            throw new \InvalidArgumentException(
+                'The column \'' . $orderColumn . '\' is not unique in the table \'' . $tableName . '\': ' .
+                '--unique-order-column needs a primary key or a unique index on that column alone. ' .
+                'Without it, rows sharing the last synced value could be skipped. Remove the option.'
             );
         }
     }

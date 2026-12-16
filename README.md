@@ -22,6 +22,7 @@ load jobs. It is meant to run unattended from a cron.
 + [The `sync` command](#the-sync-command)
 + [Sync modes](#sync-modes)
   + [Incremental (`--order-column`)](#incremental---order-column)
+    + [Unique order column](#unique-order-column)
   + [Full dump (`--un-buffer --delete-table`)](#full-dump---un-buffer---delete-table)
   + [Row count diff (no flags)](#row-count-diff-no-flags)
 + [Partitioning](#partitioning)
@@ -313,6 +314,7 @@ bin/console sync <table-name> [options]
 | Option | Description |
 |---|---|
 | `-o`, `--order-column=<column>` | Sync incrementally by this column (typically the primary key). See [Incremental](#incremental---order-column) |
+| `--unique-order-column` | The order column never repeats: resume after the last synced row instead of deleting and recopying it. Requires `--order-column`. See [Unique order column](#unique-order-column) |
 | `-i`, `--ignore-column=<column>` | Do not copy this column. Repeatable; defaults to `IGNORE_COLUMNS` |
 | `-c`, `--create-table` | Create the BigQuery table from the MySQL schema if it does not exist |
 | `--partition-type=<type>` | Partitioning of the table when it is created (`DAY`, `MONTH`, `YEAR`, `NONE`), overriding `PARTITION_TYPE`. See [Partitioning](#partitioning) |
@@ -370,6 +372,25 @@ where to resume, so it **aborts** instead of assuming the table is empty, which
 would re-insert the whole MySQL table on top of the existing rows and duplicate
 everything. Widen the window, or reload with `--un-buffer --delete-table`.
 
+#### Unique order column
+
+Step 3 exists because the order column may repeat. With a timestamp, for
+example, a batch can end halfway through the rows sharing one value, and
+resuming *above* it would skip the rest; so that value is deleted and copied
+again in full.
+
+A primary key cannot be cut in half, and the `DELETE` is not free: BigQuery
+bills it for the whole partition holding the row, on every run. If the column
+never repeats, add `--unique-order-column` to skip it, along with the second
+`MAX()`:
+
+```bash
+bin/console sync log_entries --env=client-a -o id --unique-order-column
+```
+
+The sync checks that MySQL enforces it — a primary key or a unique index on
+that column alone — and fails before touching anything if it does not.
+
 ### Full dump (`--un-buffer --delete-table`)
 
 Reloads the whole table, streaming it from MySQL with an unbuffered query, so
@@ -398,7 +419,8 @@ monotonic column.
 ## Partitioning
 
 Every incremental run queries BigQuery twice for `MAX(<order column>)` and
-once to `DELETE` the last value, all filtered by `created_at` inside the
+once to `DELETE` the last value (only one `MAX` and no `DELETE` with
+[`--unique-order-column`](#unique-order-column)), all filtered by `created_at` inside the
 [lookback window](#incremental---order-column). On an unpartitioned table that
 filter prunes nothing: each query reads the whole `created_at` and order
 columns, and the bill grows with the history of the table even if the window
@@ -501,6 +523,7 @@ of 15 minutes is a reasonable starting point.
 |---|---|
 | `Table 'x' has no 'created_at' column` | The incremental mode needs it for its time filter. Add the column, or use `--un-buffer --delete-table` |
 | `The column 'created_at' is being excluded with --ignore-column` | Same, but the column exists and is being ignored. Remove it from `IGNORE_COLUMNS` |
+| `The column 'x' is not unique in the table` | `--unique-order-column` needs a primary key or a unique index on that column alone. Remove the option |
 | `has N rows, but none of them are inside the created_at lookback window` | The window is too short for how often this table gets new rows. Widen `CREATED_AT_LOOKBACK_<TABLE>`, or reload the table |
 | `Lookback expression … resolves to a future date` | The expression is missing its `-` (`8 days` instead of `-8 days`) |
 | `Invalid partition type "x" in PARTITION_TYPE…` | Use `DAY`, `MONTH`, `YEAR` or `NONE`. The message names the variable (or `--partition-type`) holding the bad value |

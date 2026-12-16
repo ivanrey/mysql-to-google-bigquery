@@ -85,6 +85,8 @@ CONFIG_DIR          Directorio que contiene los entornos (default <proyecto>/env
 ```bash
 bin/console sync <tabla>                  # sincroniza
 bin/console sync <tabla> --order-column id # incremental por columna
+bin/console sync <tabla> -o id --unique-order-column # la columna no se repite: no borra ni
+                                          # recopia la última fila en BigQuery
 bin/console sync <tabla> --create-table   # crea la tabla en BigQuery si no existe
 bin/console sync <tabla> --delete-table   # borra y recrea (full dump)
 bin/console sync <tabla> --delete-table --un-buffer # full dump en streaming (tablas

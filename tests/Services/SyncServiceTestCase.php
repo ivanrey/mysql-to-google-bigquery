@@ -58,7 +58,8 @@ abstract class SyncServiceTestCase extends TestCase
         bool $deleteTable = false,
         bool $noData = false,
         bool $unbuffered = false,
-        ?string $partitionType = null
+        ?string $partitionType = null,
+        bool $uniqueOrderColumn = false
     ): void {
         $service->execute(
             'mydb',
@@ -71,7 +72,8 @@ abstract class SyncServiceTestCase extends TestCase
             $this->output,
             $noData,
             $unbuffered,
-            $partitionType
+            $partitionType,
+            $uniqueOrderColumn
         );
     }
 

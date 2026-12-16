@@ -4,6 +4,7 @@ namespace MysqlToGoogleBigQuery\Tests\Database;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Schema\AbstractSchemaManager;
 use Doctrine\DBAL\Schema\Column;
+use Doctrine\DBAL\Schema\Index;
 use Doctrine\DBAL\Schema\Table;
 use MysqlToGoogleBigQuery\Database\Mysql;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -44,6 +45,7 @@ class MysqlTest extends TestCase
 
         $table = $this->createMock(Table::class);
         $table->method('getColumns')->willReturn($columns);
+        $table->method('getIndexes')->willReturn([]);
 
         return $table;
     }
@@ -94,5 +96,46 @@ class MysqlTest extends TestCase
 
         $mysql->getTableColumns('client_a', 'users');
         $mysql->getTableColumns('client_b', 'users');
+    }
+
+    /**
+     * @dataProvider indexes
+     */
+    public function testAColumnIsUniqueOnlyWithAUniqueIndexOfItsOwn(Index $index, bool $expected): void
+    {
+        $mysql = $this->mysql();
+
+        $this->schemaManager->method('introspectTable')->willReturn(new Table(
+            'users',
+            [],
+            [$index]
+        ));
+
+        $this->assertSame($expected, $mysql->isUniqueColumn('mydb', 'users', 'id'));
+    }
+
+    public static function indexes(): array
+    {
+        return [
+            'primary key' => [new Index('PRIMARY', ['id'], true, true), true],
+            'unique index' => [new Index('u', ['id'], true), true],
+            'names are case insensitive' => [new Index('u', ['ID'], true), true],
+            'plain index' => [new Index('i', ['id']), false],
+            'unique index of another column' => [new Index('u', ['email'], true), false],
+            // id repeats once per tenant
+            'part of a composite key' => [new Index('PRIMARY', ['id', 'tenant'], true, true), false],
+        ];
+    }
+
+    public function testColumnsAndUniquenessShareOneIntrospection(): void
+    {
+        $mysql = $this->mysql();
+
+        $this->schemaManager->expects($this->once())
+            ->method('introspectTable')
+            ->willReturn($this->tableWithColumns('id', 'created_at'));
+
+        $mysql->getTableColumns('mydb', 'users');
+        $mysql->isUniqueColumn('mydb', 'users', 'id');
     }
 }

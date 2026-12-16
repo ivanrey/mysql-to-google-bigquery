@@ -1,14 +1,15 @@
 <?php
 namespace MysqlToGoogleBigQuery\Database;
 
+use Doctrine\DBAL\Schema\Table;
 use Doctrine\DBAL\Types\Type;
 
 class Mysql
 {
     protected $conn;
 
-    /** @var array<string, array> Introspected columns, keyed by "<database>.<table>" */
-    protected $tableColumns = [];
+    /** @var array<string, Table> Introspected tables, keyed by "<database>.<table>" */
+    protected $tables = [];
 
     /**
      * Configure and connect to MySQL Database
@@ -104,6 +105,41 @@ class Mysql
     /**
      * Return the table columns
      *
+     * @param  string $databaseName Database name
+     * @param  string $tableName    Table name
+     * @return array                Array of Doctrine\DBAL\Schema\Column
+     */
+    public function getTableColumns($databaseName, $tableName)
+    {
+        return $this->getTable($databaseName, $tableName)->getColumns();
+    }
+
+    /**
+     * Whether MySQL guarantees that no two rows share a value of the column:
+     * it is, on its own, the primary key or a unique index. Being part of a
+     * composite one is not enough.
+     *
+     * @param  string $databaseName Database name
+     * @param  string $tableName    Table name
+     * @param  string $columnName   Column name
+     * @return bool
+     */
+    public function isUniqueColumn(string $databaseName, string $tableName, string $columnName): bool
+    {
+        foreach ($this->getTable($databaseName, $tableName)->getIndexes() as $index) {
+            $columns = $index->getUnquotedColumns();
+
+            if ($index->isUnique() && count($columns) === 1 && strcasecmp($columns[0], $columnName) === 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Introspect a table
+     *
      * Memoized: introspectTable() costs ~4 information_schema queries and the
      * sync asks for the same schema repeatedly (once to validate, once per
      * batch). The schema is not expected to change mid-sync — processRow()
@@ -111,21 +147,14 @@ class Mysql
      *
      * @param  string $databaseName Database name
      * @param  string $tableName    Table name
-     * @return array                Array of Doctrine\DBAL\Schema\Column
+     * @return Table
      */
-    public function getTableColumns($databaseName, $tableName)
+    protected function getTable(string $databaseName, string $tableName): Table
     {
         $key = $databaseName . '.' . $tableName;
 
-        if (isset($this->tableColumns[$key])) {
-            return $this->tableColumns[$key];
-        }
-
-        $mysqlConnection = $this->getConnection($databaseName);
-        $mysqlSchemaManager = $mysqlConnection->createSchemaManager();
-
-        $mysqlTableDetails = $mysqlSchemaManager->introspectTable($tableName);
-
-        return $this->tableColumns[$key] = $mysqlTableDetails->getColumns();
+        return $this->tables[$key] ??= $this->getConnection($databaseName)
+            ->createSchemaManager()
+            ->introspectTable($tableName);
     }
 }

@@ -141,6 +141,110 @@ class ExecuteIncrementalTest extends SyncServiceTestCase
         $this->execute($service, orderColumn: 'id');
     }
 
+    public function testTheLastSyncedValueIsDeletedAndCopiedAgainByDefault(): void
+    {
+        $service = $this->service();
+
+        $this->bigQuery->method('tableExists')->willReturn(true);
+        $this->mysql->method('getTableColumns')
+            ->willReturn($this->schemaWithColumns('id', 'created_at'));
+
+        $this->mysql->method('getMaxColumnValue')->willReturn('650');
+        $this->mysql->method('getCountTableRows')->willReturn(151);
+        $this->bigQuery->method('getMaxColumnValue')
+            ->willReturnOnConsecutiveCalls('500', '499');
+
+        // The uniqueness is only looked up when the option claims it
+        $this->mysql->expects($this->never())->method('isUniqueColumn');
+        $this->bigQuery->expects($this->once())
+            ->method('deleteColumnValue')
+            ->with('users', 'id', '500');
+        $service->expects($this->once())
+            ->method('sendBatch')
+            ->with('mydb', 'users', 'users', [], 0, $this->anything(), '499', 'id');
+
+        $this->execute($service, orderColumn: 'id');
+    }
+
+    public function testAUniqueOrderColumnResumesWithoutDeletingTheLastValue(): void
+    {
+        $service = $this->service();
+
+        $this->bigQuery->method('tableExists')->willReturn(true);
+        $this->mysql->method('getTableColumns')
+            ->willReturn($this->schemaWithColumns('id', 'created_at'));
+        $this->mysql->method('isUniqueColumn')->with('mydb', 'users', 'id')->willReturn(true);
+
+        $this->mysql->method('getMaxColumnValue')->willReturn('650');
+        $this->mysql->method('getCountTableRows')->willReturn(150);
+
+        // No DELETE, so there is no second MAX() to pay for either
+        $this->bigQuery->expects($this->once())->method('getMaxColumnValue')->willReturn('500');
+        $this->bigQuery->expects($this->never())->method('deleteColumnValue');
+        $service->expects($this->once())
+            ->method('sendBatch')
+            ->with('mydb', 'users', 'users', [], 0, $this->anything(), '500', 'id');
+
+        $this->execute($service, orderColumn: 'id', uniqueOrderColumn: true);
+
+        $this->assertStringContainsString('Syncing from "500"', $this->output->fetch());
+    }
+
+    public function testAUniqueOrderColumnStillAbortsWhenTheLookbackWindowIsEmpty(): void
+    {
+        $service = $this->service();
+
+        $this->bigQuery->method('tableExists')->willReturn(true);
+        $this->mysql->method('getTableColumns')
+            ->willReturn($this->schemaWithColumns('id', 'created_at'));
+        $this->mysql->method('isUniqueColumn')->willReturn(true);
+
+        $this->mysql->method('getMaxColumnValue')->willReturn('100');
+        $this->bigQuery->method('getMaxColumnValue')->willReturn(false);
+        $this->bigQuery->method('getCountTableRows')->willReturn(1234);
+        $this->bigQuery->method('getCreatedAtLookback')->willReturn('-3 month');
+
+        $service->expects($this->never())->method('sendBatch');
+
+        $this->expectException(\Exception::class);
+        $this->expectExceptionMessage('duplicate');
+
+        $this->execute($service, orderColumn: 'id', uniqueOrderColumn: true);
+    }
+
+    public function testARepeatableOrderColumnIsRejectedBeforeAnyDestructiveStep(): void
+    {
+        $service = $this->service();
+
+        $this->bigQuery->method('tableExists')->willReturn(true);
+        $this->mysql->method('getTableColumns')
+            ->willReturn($this->schemaWithColumns('id', 'created_at'));
+        $this->mysql->method('isUniqueColumn')->willReturn(false);
+
+        // Resuming after a value that repeats would silently skip its other rows
+        $this->bigQuery->expects($this->never())->method('deleteTable');
+        $this->bigQuery->expects($this->never())->method('getMaxColumnValue');
+        $service->expects($this->never())->method('sendBatch');
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage("'created_at' is not unique");
+
+        $this->execute($service, orderColumn: 'created_at', deleteTable: true, uniqueOrderColumn: true);
+    }
+
+    public function testUniqueOrderColumnWithoutAnOrderColumnIsRejected(): void
+    {
+        $service = $this->service();
+
+        $this->bigQuery->expects($this->never())->method('deleteTable');
+        $service->expects($this->never())->method('sendBatch');
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('requires --order-column');
+
+        $this->execute($service, deleteTable: true, uniqueOrderColumn: true);
+    }
+
     public function testUnbufferedDoesNotRequireCreatedAt(): void
     {
         $service = $this->service();

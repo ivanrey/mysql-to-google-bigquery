@@ -45,6 +45,13 @@ class SyncCommand extends Command
                 'Column to order the results by. This column is also used to determine if new rows have to be synced.'
             )
             ->addOption(
+                'unique-order-column',
+                null,
+                InputOption::VALUE_NONE,
+                'The order column never repeats (e.g. the primary key): resume after the last synced row ' .
+                'instead of deleting it from BigQuery and copying it again. Requires --order-column'
+            )
+            ->addOption(
                 'ignore-column',
                 'i',
                 InputOption::VALUE_OPTIONAL | InputOption::VALUE_IS_ARRAY,
@@ -115,7 +122,8 @@ class SyncCommand extends Command
             $output,
             (bool) $input->getOption('no-data'),
             (bool) $input->getOption('un-buffer'),
-            $input->getOption('partition-type')
+            $input->getOption('partition-type'),
+            (bool) $input->getOption('unique-order-column')
         );
 
         return Command::SUCCESS;

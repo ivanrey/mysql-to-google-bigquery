@@ -181,6 +181,69 @@ class SyncCommandTest extends TestCase
         ]);
     }
 
+    public function testUniqueOrderColumnFlagReachesTheService(): void
+    {
+        $service = $this->createMock(SyncService::class);
+        $service->expects($this->once())
+            ->method('execute')
+            ->with(
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                true
+            );
+
+        $tester = $this->applicationTester($service);
+        $exitCode = $tester->run([
+            'command' => 'sync',
+            'table-name' => 'users',
+            '--database-name' => 'mydb',
+            '--order-column' => 'id',
+            '--unique-order-column' => true,
+        ]);
+
+        $this->assertSame(0, $exitCode);
+    }
+
+    public function testUniqueOrderColumnIsOffByDefault(): void
+    {
+        $service = $this->createMock(SyncService::class);
+        $service->expects($this->once())
+            ->method('execute')
+            ->with(
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                false
+            );
+
+        $tester = $this->applicationTester($service);
+        $exitCode = $tester->run([
+            'command' => 'sync',
+            'table-name' => 'users',
+            '--database-name' => 'mydb',
+            '--order-column' => 'id',
+        ]);
+
+        $this->assertSame(0, $exitCode);
+    }
+
     public function testFlagsDefaultToFalse(): void
     {
         $service = $this->createMock(SyncService::class);
