@@ -175,9 +175,23 @@ class SyncService
             $mysqlMaxColumnValue = $this->mysql->getMaxColumnValue($databaseName, $tableName, $orderColumn);
             $bigQueryMaxColumnValue = $this->bigQuery->getMaxColumnValue($bigQueryTableName, $orderColumn);
 
-            if (strcmp($mysqlMaxColumnValue, $bigQueryMaxColumnValue) === 0) {
+            if (strcmp($this->orderValueToString($mysqlMaxColumnValue), $this->orderValueToString($bigQueryMaxColumnValue)) === 0) {
                 $output->writeln('<fg=green>Already synced!</>');
                 return;
+            }
+
+            // BigQuery holds rows MySQL doesn't have. Checked before any DELETE:
+            // going on would report "Already synced" on every run or, without
+            // --unique-order-column, delete the newest BigQuery rows run by run
+            if ($bigQueryMaxColumnValue && $this->isAheadOf($bigQueryMaxColumnValue, $mysqlMaxColumnValue)) {
+                throw new \Exception(
+                    'The BigQuery table \'' . $bigQueryTableName . '\' is ahead of MySQL: its highest "' .
+                    $orderColumn . '" is "' . $this->orderValueToString($bigQueryMaxColumnValue) .
+                    '", but the highest in the MySQL table \'' . $tableName . '\' is "' .
+                    ($this->orderValueToString($mysqlMaxColumnValue) ?: '(empty)') . '". The sync stops instead of reporting ' .
+                    '"Already synced". Check that the configuration points to the right database and ' .
+                    'that no cleanup removed the newest MySQL rows.'
+                );
             }
 
             /**
@@ -314,6 +328,65 @@ class SyncService
                 '--un-buffer with --delete-table for a full dump.'
             );
         }
+    }
+
+    /**
+     * Whether the BigQuery max of the order column is past the MySQL one.
+     *
+     * Numbers compare as numbers ("999" is not past "1000", as strcmp would
+     * say) and dates as dates ("2026-12-16 00:00:00" is not past "2026-12-16").
+     * A value that can't be compared reliably is never reported as ahead.
+     *
+     * @param  mixed $bigQueryValue          BigQuery MAX() of the order column
+     * @param  mixed $mysqlValue             MySQL MAX() of the order column (null = empty table)
+     * @return bool
+     */
+    protected function isAheadOf($bigQueryValue, $mysqlValue): bool
+    {
+        if ($mysqlValue === null || $mysqlValue === false) {
+            return true;
+        }
+
+        if ($bigQueryValue instanceof \DateTimeInterface) {
+            $bigQueryValue = $bigQueryValue->format('Y-m-d H:i:s');
+        }
+
+        if (!is_scalar($bigQueryValue) || !is_scalar($mysqlValue)) {
+            return false;
+        }
+
+        if (is_numeric($bigQueryValue) && is_numeric($mysqlValue)) {
+            return $bigQueryValue + 0 > $mysqlValue + 0;
+        }
+
+        $bigQueryTime = strtotime((string) $bigQueryValue);
+        $mysqlTime = strtotime((string) $mysqlValue);
+
+        if ($bigQueryTime !== false && $mysqlTime !== false) {
+            return $bigQueryTime > $mysqlTime;
+        }
+
+        return strcmp((string) $bigQueryValue, (string) $mysqlValue) > 0;
+    }
+
+    /**
+     * Order column value as text: MAX() is null/false on an empty table and
+     * may come back from BigQuery as a DateTime
+     *
+     * @param  mixed $value                  MAX() of the order column
+     * @return string
+     */
+    protected function orderValueToString($value): string
+    {
+        if ($value === null || $value === false) {
+            return '';
+        }
+
+        if ($value instanceof \DateTimeInterface) {
+            return $value->format('Y-m-d H:i:s');
+        }
+
+        return is_scalar($value) ? (string) $value : get_debug_type($value);
     }
 
     /**
