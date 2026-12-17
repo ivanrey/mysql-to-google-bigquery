@@ -524,6 +524,7 @@ of 15 minutes is a reasonable starting point.
 | `Table 'x' has no 'created_at' column` | The incremental mode needs it for its time filter. Add the column, or use `--un-buffer --delete-table` |
 | `The column 'created_at' is being excluded with --ignore-column` | Same, but the column exists and is being ignored. Remove it from `IGNORE_COLUMNS` |
 | `The column 'x' is not unique in the table` | `--unique-order-column` needs a primary key or a unique index on that column alone. Remove the option |
+| `The BigQuery table 'x' is ahead of MySQL` | BigQuery has a higher order-column value than MySQL: rows that MySQL no longer has, or a configuration pointing to another database. The sync stops instead of reporting "Already synced". Check the database in the `.env` and any cleanup of the newest MySQL rows |
 | `has N rows, but none of them are inside the created_at lookback window` | The window is too short for how often this table gets new rows. Widen `CREATED_AT_LOOKBACK_<TABLE>`, or reload the table |
 | `Lookback expression … resolves to a future date` | The expression is missing its `-` (`8 days` instead of `-8 days`) |
 | `Invalid partition type "x" in PARTITION_TYPE…` | Use `DAY`, `MONTH`, `YEAR` or `NONE`. The message names the variable (or `--partition-type`) holding the bad value |
