@@ -61,6 +61,10 @@ class Mysql
 
     /**
      * Get the number of rows on a table
+     *
+     * With a column value, counts the rows strictly after it: the same rows
+     * SyncService::sendBatch() copies (WHERE column > value)
+     *
      * @param  string $databaseName Database name
      * @param  string $tableName    Table name
      * @param  string $columnName   Column name
@@ -71,7 +75,7 @@ class Mysql
     {
         if ($columnName && $columnValue) {
             $result = $this->getConnection($databaseName)->executeQuery(
-                'SELECT COUNT(*) AS count FROM `' . $tableName . '` WHERE ' . $columnName . ' >= "' . $columnValue . '"'
+                'SELECT COUNT(*) AS count FROM `' . $tableName . '` WHERE ' . $columnName . ' > "' . $columnValue . '"'
             );
         } else {
             $result = $this->getConnection($databaseName)->executeQuery('SELECT COUNT(*) AS count FROM `' . $tableName . '`');

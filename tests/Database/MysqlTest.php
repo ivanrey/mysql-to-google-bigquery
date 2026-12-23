@@ -2,6 +2,7 @@
 namespace MysqlToGoogleBigQuery\Tests\Database;
 
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Result;
 use Doctrine\DBAL\Schema\AbstractSchemaManager;
 use Doctrine\DBAL\Schema\Column;
 use Doctrine\DBAL\Schema\Index;
@@ -137,5 +138,26 @@ class MysqlTest extends TestCase
 
         $mysql->getTableColumns('mydb', 'users');
         $mysql->isUniqueColumn('mydb', 'users', 'id');
+    }
+
+    public function testTheCountAfterAValueLeavesThatValueOut(): void
+    {
+        $result = $this->createMock(Result::class);
+        $result->method('fetchAssociative')->willReturn(['count' => '19']);
+
+        $connection = $this->createMock(Connection::class);
+        // Same comparison as the SELECT in SyncService::sendBatch(): the row
+        // holding the value is already in BigQuery and is not copied again
+        $connection->expects($this->once())
+            ->method('executeQuery')
+            ->with('SELECT COUNT(*) AS count FROM `users` WHERE id > "26185237"')
+            ->willReturn($result);
+
+        $mysql = $this->getMockBuilder(Mysql::class)
+            ->onlyMethods(['getConnection'])
+            ->getMock();
+        $mysql->method('getConnection')->willReturn($connection);
+
+        $this->assertSame(19, $mysql->getCountTableRows('mydb', 'users', 'id', '26185237'));
     }
 }

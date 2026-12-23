@@ -272,4 +272,98 @@ class ExecuteIncrementalTest extends SyncServiceTestCase
 
         $this->assertStringContainsString('Already synced', $this->output->fetch());
     }
+
+    public function testItStopsWhenBigQueryIsAheadOfMysql(): void
+    {
+        $service = $this->service();
+
+        $this->bigQuery->method('tableExists')->willReturn(true);
+        $this->mysql->method('getTableColumns')
+            ->willReturn($this->schemaWithColumns('id', 'created_at'));
+        $this->mysql->method('isUniqueColumn')->willReturn(true);
+
+        // Rows in BigQuery that MySQL doesn't have: this used to end in
+        // "Already synced" (the count after 650 in MySQL is 0)
+        $this->mysql->method('getMaxColumnValue')->willReturn('600');
+        $this->bigQuery->method('getMaxColumnValue')->willReturn('650');
+        $this->mysql->method('getCountTableRows')->willReturn(0);
+
+        $service->expects($this->never())->method('sendBatch');
+
+        $this->expectException(\Exception::class);
+        $this->expectExceptionMessage('ahead of MySQL');
+
+        $this->execute($service, orderColumn: 'id', uniqueOrderColumn: true);
+    }
+
+    public function testBigQueryAheadOfMysqlIsCaughtBeforeDeletingItsNewestRows(): void
+    {
+        $service = $this->service();
+
+        $this->bigQuery->method('tableExists')->willReturn(true);
+        $this->mysql->method('getTableColumns')
+            ->willReturn($this->schemaWithColumns('id', 'created_at'));
+
+        // Without --unique-order-column every run used to delete the
+        // BigQuery max, eating the rows MySQL doesn't have one value at a time
+        $this->mysql->method('getMaxColumnValue')->willReturn('600');
+        $this->bigQuery->method('getMaxColumnValue')->willReturn('650');
+        $this->bigQuery->expects($this->never())->method('deleteColumnValue');
+
+        $this->expectException(\Exception::class);
+        $this->expectExceptionMessage('"650", but the highest in the MySQL table \'users\' is "600"');
+
+        $this->execute($service, orderColumn: 'id');
+    }
+
+    public function testAnEmptyMysqlTableWithRowsInBigQueryIsAhead(): void
+    {
+        $service = $this->service();
+
+        $this->bigQuery->method('tableExists')->willReturn(true);
+        $this->mysql->method('getTableColumns')
+            ->willReturn($this->schemaWithColumns('id', 'created_at'));
+
+        $this->mysql->method('getMaxColumnValue')->willReturn(null);
+        $this->bigQuery->method('getMaxColumnValue')->willReturn('650');
+        $this->bigQuery->expects($this->never())->method('deleteColumnValue');
+
+        $this->expectException(\Exception::class);
+        $this->expectExceptionMessage('ahead of MySQL');
+
+        $this->execute($service, orderColumn: 'id');
+    }
+
+    /**
+     * @dataProvider mysqlAheadOfBigQuery
+     */
+    public function testMysqlAheadOfBigQuerySyncsAsBefore(string $mysqlMax, string $bigQueryMax): void
+    {
+        $service = $this->service();
+
+        $this->bigQuery->method('tableExists')->willReturn(true);
+        $this->mysql->method('getTableColumns')
+            ->willReturn($this->schemaWithColumns('id', 'created_at'));
+        $this->mysql->method('isUniqueColumn')->willReturn(true);
+
+        $this->mysql->method('getMaxColumnValue')->willReturn($mysqlMax);
+        $this->bigQuery->method('getMaxColumnValue')->willReturn($bigQueryMax);
+        $this->mysql->method('getCountTableRows')->willReturn(19);
+
+        $service->expects($this->once())->method('sendBatch');
+
+        $this->execute($service, orderColumn: 'id', uniqueOrderColumn: true);
+
+        $this->assertStringContainsString('Syncing 19 rows', $this->output->fetch());
+    }
+
+    public static function mysqlAheadOfBigQuery(): array
+    {
+        return [
+            // strcmp would put "999" after "1000"
+            'more digits' => ['1000', '999'],
+            'ids' => ['26185256', '26185237'],
+            'datetimes' => ['2026-12-16 10:00:00', '2026-12-16 09:30:00'],
+        ];
+    }
 }
